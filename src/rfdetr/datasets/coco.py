@@ -830,6 +830,7 @@ class ConvertCoco:
         self.include_masks = include_masks
         self.include_keypoints = include_keypoints
         self.cat2label = cat2label
+        self.defer_rle_masks = False
         self.num_keypoints = max(num_keypoints_per_class, default=0) if num_keypoints_per_class is not None else 0
 
     def __call__(self, image: Image.Image, target: dict[str, Any]) -> tuple[Image.Image, dict[str, Any]]:
@@ -923,10 +924,16 @@ class ConvertCoco:
             # a zero mask per box-only annotation, so gating the whole build on any(...) is what
             # left an all-box-only image with (0, H, W) masks against K>0 kept boxes.
             segmentations = [obj.get("segmentation", []) for obj in anno]
-            masks = convert_coco_poly_to_mask(segmentations, h, w)
-            target["masks"] = masks[keep].bool()
-            if keypoint_keep is not None:
-                target["masks"] = target["masks"][keypoint_keep]
+            if self.defer_rle_masks and all(
+                isinstance(seg, dict) and isinstance(seg.get("counts"), (str, bytes)) and seg.get("size") == [h, w]
+                for seg in segmentations
+            ):
+                target["_coco_rle_masks"] = [seg for seg, keep_row in zip(segmentations, keep.tolist()) if keep_row]
+            else:
+                masks = convert_coco_poly_to_mask(segmentations, h, w)
+                target["masks"] = masks[keep].bool()
+                if keypoint_keep is not None:
+                    target["masks"] = target["masks"][keypoint_keep]
 
         target["orig_size"] = torch.as_tensor([int(h), int(w)])
         target["size"] = torch.as_tensor([int(h), int(w)])
@@ -1602,6 +1609,9 @@ def build_coco(image_set: str, args: Any, resolution: int) -> CocoDetection:
             remap_category_ids=include_keypoints,
             draft_size=draft_size,
         )
+    # Built-in pipelines resize before any crop or flip. Custom augmentation uses the dense path.
+    if getattr(args, "resize_rle_masks", False) and not aug_config:
+        dataset.prepare.defer_rle_masks = True
     return dataset
 
 
@@ -1729,4 +1739,7 @@ def build_roboflow_from_coco(image_set: str, args: Any, resolution: int) -> Coco
             cat2label=cat2label,
             draft_size=draft_size,
         )
+    # Built-in pipelines resize before any crop or flip. Custom augmentation uses the dense path.
+    if getattr(args, "resize_rle_masks", False) and not aug_config:
+        dataset.prepare.defer_rle_masks = True
     return dataset

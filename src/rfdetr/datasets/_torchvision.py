@@ -28,6 +28,7 @@ from torchvision.transforms import InterpolationMode
 from torchvision.transforms.v2 import functional
 
 from rfdetr.datasets._aug_utils import IMAGE_LEVEL_TARGET_FIELDS, keypoint_flip_permutation
+from rfdetr.datasets._rle_resize import resize_compressed_masks
 
 # Fields skipped by the per-instance keep-mask filter. ``labels`` is deliberately NOT included:
 # this torchvision path filters ``labels`` directly with the keep mask (see
@@ -413,7 +414,11 @@ class Resize:
                 (old_height, old_width),
                 lambda boxes: functional.resize(boxes, [new_height, new_width]),
             )
-        if "masks" in target_out:
+        if "_coco_rle_masks" in target_out:
+            target_out["masks"] = resize_compressed_masks(
+                target_out.pop("_coco_rle_masks"), (old_height, old_width), self.size
+            )
+        elif "masks" in target_out:
             target_out["masks"] = _apply_to_masks(
                 target_out["masks"], lambda masks: functional.resize(masks, [new_height, new_width])
             )

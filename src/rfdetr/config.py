@@ -1561,6 +1561,8 @@ class TrainConfig(BaseConfig):
     compute_test_loss: bool = True
     pin_memory: bool | None = None
     persistent_workers: bool | None = None
+    # Sample compressed COCO masks at the first built-in torchvision resize instead of decoding at full resolution.
+    resize_rle_masks: bool = False
     prefetch_factor: int | None = None
     pack_targets: bool = True
 
