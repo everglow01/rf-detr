@@ -1929,6 +1929,8 @@ class SegmentationTrainConfig(TrainConfig):
     mask_dice_loss_coef: float = 5.0
     query_point_loss_coef: float = Field(default=1.0, ge=0, allow_inf_nan=False)
     query_point_candidate_loss_coef: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    cross_view_teacher_cache: str | None = None
+    cross_view_loss_coef: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     mask_quality_loss_coef: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     mask_quality_class_ids: list[int] = Field(default_factory=list)
     mask_quality_chunk_size: int = Field(default=16, ge=1)
@@ -1944,6 +1946,16 @@ class SegmentationTrainConfig(TrainConfig):
     mask_region_margin: int = Field(default=0, ge=0)
     mask_centerline_ce_radius: int = Field(default=3, ge=1)
     cls_loss_coef: float = 1.0
+
+    @model_validator(mode="after")
+    def validate_cross_view(self) -> "SegmentationTrainConfig":
+        """Validate assumptions of training-only COCO crop supervision."""
+        if self.cross_view_loss_coef > 0:
+            if not self.cross_view_teacher_cache or self.dataset_file != "roboflow":
+                raise ValueError("cross-view supervision needs a Roboflow COCO teacher cache")
+            if self.grad_accum_steps != 1 or self.aug_config or not self.scale_jitter:
+                raise ValueError("cross-view supervision needs native scale jitter and grad_accum_steps=1")
+        return self
 
     @model_validator(mode="after")
     def validate_mask_quality(self) -> "SegmentationTrainConfig":

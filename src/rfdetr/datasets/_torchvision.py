@@ -607,6 +607,15 @@ def crop(
             in_masks = target_out["masks"]
             out_masks = functional.crop(in_masks, top=top, left=left, height=height, width=width)
             keep = keep & (~in_masks.flatten(1).any(dim=1) | out_masks.flatten(1).any(dim=1))
+            if "view_retained" in target_out and (height < orig_height or width < orig_width):
+                tracked = target_out["view_teacher"] > 0
+                previous = target_out["view_retained"].clone()
+                if tracked.any():
+                    full_area = in_masks[tracked].sum((-2, -1), dtype=torch.float32)
+                    crop_area = out_masks[tracked].sum((-2, -1), dtype=torch.float32)
+                    fraction = crop_area / full_area.clamp_min(1)
+                    previous[tracked] = torch.where(previous[tracked] < 0, 1.0, previous[tracked]) * fraction
+                target_out["view_retained"] = previous
             target_out["masks"] = out_masks
             masks_cropped = True
         boxes = cropped[keep]

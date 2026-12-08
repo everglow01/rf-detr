@@ -1134,12 +1134,21 @@ class SetCriterion(nn.Module):
 
     @torch.no_grad()
     def _matched_mask_quality(
-        self, outputs: dict[str, Any], image: int, target: dict[str, Tensor], indices: tuple[Tensor, Tensor]
+        self,
+        outputs: dict[str, Any],
+        image: int,
+        target: dict[str, Tensor],
+        indices: tuple[Tensor, Tensor],
+        eligible: Tensor | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
         """Return selected query indices, GT indices and detached hard-mask IoUs on the unpadded GT grid."""
         labels = target["labels"]
         source, truth = (index.to(labels.device) for index in indices)
-        selected = torch.isin(labels[truth], labels.new_tensor(self.mask_quality_class_ids))
+        selected = (
+            torch.isin(labels[truth], labels.new_tensor(self.mask_quality_class_ids))
+            if eligible is None
+            else eligible[truth]
+        )
         if "valid" in target:
             selected &= target["valid"][truth]
         source, truth = source[selected], truth[selected]
@@ -1192,6 +1201,30 @@ class SetCriterion(nn.Module):
         if is_dist_avail_and_initialized():
             torch.distributed.all_reduce(total)
         return {"loss_mask_quality": numerator / (total.clamp_min(1) / get_world_size())}
+
+    def loss_cross_view(
+        self,
+        outputs: dict[str, Any],
+        targets: list[dict[str, Tensor]],
+        indices: list[tuple[Tensor, Tensor]],
+    ) -> dict[str, Tensor]:
+        """Distil full-view probabilities into final matched logits of still-visible, well-segmented crop instances."""
+        logits = outputs["pred_logits"]
+        numerator = logits[..., :0].sum(dtype=torch.float32)
+        count = logits.new_zeros((), dtype=torch.float32)
+        for image, (target, matches) in enumerate(zip(targets, indices, strict=True)):
+            teacher = target["view_teacher"].detach()
+            eligible = (teacher >= 0.6) & (target["view_retained"] >= 0.8)
+            q, g, iou = self._matched_mask_quality(outputs, image, target, matches, eligible)
+            student = logits[image, q, target["labels"][g]].float()
+            target_score = teacher[g]
+            active = (iou >= 0.5) & (student.detach().sigmoid() < target_score)
+            per_match = F.binary_cross_entropy_with_logits(student, target_score, reduction="none")
+            numerator = numerator + (per_match * active).sum()
+            count = count + active.sum()
+        if is_dist_avail_and_initialized():
+            torch.distributed.all_reduce(count)
+        return {"loss_cross_view": numerator / (count.clamp_min(1) / get_world_size()), "cross_view_matches": count}
 
     def loss_query_point(
         self,
@@ -1652,6 +1685,8 @@ class SetCriterion(nn.Module):
             >>> criterion.forward(outputs, targets, num_boxes=1.0)
             {}
         """
+        if self.weight_dict.get("loss_cross_view", 0.0) and num_boxes is not None:
+            raise ValueError("cross-view supervision uses its own matched-instance normalizer")
         if "loss_mask_quality" in self.weight_dict and num_boxes is not None:
             raise ValueError("mask quality has a separate matched-instance normalizer")
         if "loss_query_point" in self.weight_dict and num_boxes is not None:
@@ -1757,6 +1792,8 @@ class SetCriterion(nn.Module):
                 layer_losses = self.get_loss(loss, layer_outputs, targets, indices, num_boxes, **kwargs)
                 losses.update({key + suffix: value for key, value in layer_losses.items()})
 
+        if self.training and "loss_cross_view" in self.weight_dict:
+            losses.update(self.loss_cross_view(outputs_without_aux, targets, all_indices[0]))
         if "loss_mask_quality" in self.weight_dict:
             losses.update(self.loss_mask_quality(outputs_without_aux, targets, all_indices[0]))
         if self.weight_dict.get(self.mask_topology_loss_key, 0.0) > 0:

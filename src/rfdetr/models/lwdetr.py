@@ -978,7 +978,8 @@ def build_model(args: "BuilderArgs") -> LWDETR | tuple[Any, None, None]:
         num_keypoints_per_class=getattr(args, "num_keypoints_per_class", []),
         grouppose_keypoint_dim_downscale=getattr(args, "grouppose_keypoint_dim_downscale", 1),
         mask_cldice_enabled=getattr(args, "mask_cldice_loss_coef", 0.0) > 0
-        or getattr(args, "mask_quality_loss_coef", 0.0) > 0,
+        or getattr(args, "mask_quality_loss_coef", 0.0) > 0
+        or getattr(args, "cross_view_loss_coef", 0.0) > 0,
         query_point_head=getattr(args, "query_point_head", False),
         query_point_candidate_head=getattr(args, "query_point_candidate_head", False),
     )
@@ -1017,6 +1018,9 @@ def build_criterion_and_postprocessors(args: "BuilderArgs") -> tuple[SetCriterio
         if getattr(args, "query_point_candidate_head", False):
             weight_dict["loss_query_point_candidate"] = getattr(args, "query_point_candidate_loss_coef", 1.0)
 
+    cross_view_coef = getattr(args, "cross_view_loss_coef", 0.0)
+    if cross_view_coef > 0:
+        weight_dict["loss_cross_view"] = cross_view_coef
     quality_coef = getattr(args, "mask_quality_loss_coef", 0.0)
     if quality_coef > 0:
         if not args.segmentation_head or has_keypoints or not args.ia_bce_loss:

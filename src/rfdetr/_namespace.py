@@ -153,6 +153,8 @@ def _namespace_from_configs(
             "mask_point_sample_ratio": getattr(tc, "mask_point_sample_ratio", 16),
             "query_point_loss_coef": getattr(tc, "query_point_loss_coef", 1.0),
             "query_point_candidate_loss_coef": getattr(tc, "query_point_candidate_loss_coef", 1.0),
+            "cross_view_loss_coef": getattr(tc, "cross_view_loss_coef", 0.0),
+            "cross_view_teacher_cache": getattr(tc, "cross_view_teacher_cache", None),
             "mask_quality_loss_coef": getattr(tc, "mask_quality_loss_coef", 0.0),
             "mask_quality_class_ids": getattr(tc, "mask_quality_class_ids", []),
             "mask_quality_chunk_size": getattr(tc, "mask_quality_chunk_size", 16),

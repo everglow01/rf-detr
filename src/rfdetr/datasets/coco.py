@@ -19,6 +19,7 @@ Mostly copy-paste from https://github.com/pytorch/vision/blob/13b35ff/references
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping
 from pathlib import Path
@@ -831,6 +832,7 @@ class ConvertCoco:
         self.include_keypoints = include_keypoints
         self.cat2label = cat2label
         self.defer_rle_masks = False
+        self.cross_view_scores: dict[int, float] | None = None
         self.num_keypoints = max(num_keypoints_per_class, default=0) if num_keypoints_per_class is not None else 0
 
     def __call__(self, image: Image.Image, target: dict[str, Any]) -> tuple[Image.Image, dict[str, Any]]:
@@ -879,6 +881,11 @@ class ConvertCoco:
         iscrowd = torch.as_tensor([obj["iscrowd"] if "iscrowd" in obj else 0 for obj in anno], dtype=torch.int64)
         target["area"] = area[keep]
         target["iscrowd"] = iscrowd[keep]
+        if self.cross_view_scores is not None:
+            scores = [self.cross_view_scores.get(obj["id"], 0.0) for obj in anno]
+            target["view_teacher"] = torch.tensor(scores, dtype=torch.float32)[keep]
+            # Negative denotes a full view. The native crop updates this before box filtering.
+            target["view_retained"] = torch.full_like(target["view_teacher"], -1.0)
 
         keypoint_keep: Tensor | None = None
         if self.include_keypoints:
@@ -1739,6 +1746,19 @@ def build_roboflow_from_coco(image_set: str, args: Any, resolution: int) -> Coco
             cat2label=cat2label,
             draft_size=draft_size,
         )
+    if split == "train" and getattr(args, "cross_view_loss_coef", 0.0) > 0:
+        if resolved_augmentation_backend != AugmentationBackend.TV:
+            raise ValueError("cross-view visibility tracking requires the native torchvision crop")
+        cache = json.loads(Path(args.cross_view_teacher_cache).read_bytes())
+        if cache["train_sha256"] != hashlib.sha256(ann_file.read_bytes()).hexdigest():
+            raise ValueError("cross-view teacher cache does not match the training annotations")
+        scores = {int(key): float(score) for key, score in cache["scores"].items()}
+        if not scores or any(
+            not 0.6 <= score <= 1.0 or dataset.coco.anns[key]["category_id"] != cache["class_id"]
+            for key, score in scores.items()
+        ):
+            raise ValueError("invalid full-view teacher scores or categories")
+        dataset.prepare.cross_view_scores = scores
     # Built-in pipelines resize before any crop or flip. Custom augmentation uses the dense path.
     if getattr(args, "resize_rle_masks", False) and not aug_config:
         dataset.prepare.defer_rle_masks = True

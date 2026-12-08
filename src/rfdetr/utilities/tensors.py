@@ -461,7 +461,7 @@ def _nearest_grid_sample(
 
 #: Target entries with one row per ground-truth object. They must be padded together or a consumer
 #: that cross-checks two of them (COCO matching validates ``iscrowd`` against ``labels``) will raise.
-_PER_OBJECT_TARGET_KEYS = ("boxes", "labels", "area", "iscrowd", "keypoints", "masks")
+_PER_OBJECT_TARGET_KEYS = ("boxes", "labels", "area", "iscrowd", "keypoints", "masks", "view_teacher", "view_retained")
 
 
 def pad_targets_to_fixed_count(targets: Sequence[dict[str, Any]], pad_to: int) -> tuple[dict[str, Any], ...]:
