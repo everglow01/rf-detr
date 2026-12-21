@@ -643,6 +643,7 @@ class ModelConfig(BaseConfig):
         dec_layers: Number of transformer decoder layers. Must be provided by concrete subclass.
         projector_scale: Feature-pyramid levels fed to the decoder cross-attention (subset of
             ``["P3", "P4", "P5"]``). Must be provided by concrete subclass.
+        decoder_spatial_adapter: Add a residual spatial adapter only to the decoder's cross-attention inputs.
         hidden_dim: Width of the decoder hidden state. Must be provided by concrete subclass.
         patch_size: ViT patch size used by the backbone. Must be provided by concrete subclass.
         num_windows: Number of windowed-attention windows in the backbone. Must be provided by
@@ -739,6 +740,7 @@ class ModelConfig(BaseConfig):
     grouppose_keypoint_dim_downscale: int = 1
     dual_projector: bool = False
     dual_projector_kp_only: bool = False
+    decoder_spatial_adapter: bool = False
     num_keypoints_per_class: list[int] = Field(default_factory=list)
     num_decoder_registers: int = 0
     mask_downsample_ratio: int = 4
@@ -754,6 +756,16 @@ class ModelConfig(BaseConfig):
             "without inspecting ``pretrain_weights``."
         ),
     )
+
+    @model_validator(mode="after")
+    def validate_decoder_spatial_adapter(self) -> "ModelConfig":
+        """Keep the lightweight decoder adapter independent of the dual projector."""
+        if self.decoder_spatial_adapter:
+            if self.dual_projector or self.dual_projector_kp_only:
+                raise ValueError("decoder_spatial_adapter incompatible with dual_projector or dual_projector_kp_only")
+            if self.dec_layers < 1:
+                raise ValueError("decoder_spatial_adapter requires at least one decoder layer")
+        return self
 
     @model_validator(mode="after")
     def validate_query_point_head(self) -> "ModelConfig":

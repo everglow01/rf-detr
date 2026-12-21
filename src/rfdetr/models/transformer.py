@@ -547,6 +547,7 @@ class Transformer(nn.Module):
         inter_instance_kp_attn: bool = False,
         num_registers: int = 0,
         dual_projector_kp_only: bool = False,
+        decoder_spatial_adapter: bool = False,
     ) -> None:
         super().__init__()
         self.encoder = None
@@ -616,6 +617,19 @@ class Transformer(nn.Module):
                     )
 
         self._reset_parameters()
+
+        # The optimizer assigns names containing "transformer.decoder" the lower decoder learning rate.
+        self.spatial_adapter: nn.Sequential | None = None
+        if decoder_spatial_adapter:
+            width = max(1, d_model // 4)
+            self.spatial_adapter = nn.Sequential(
+                nn.Conv2d(d_model, width, 1, bias=False),
+                nn.Conv2d(width, width, 3, padding=1, groups=width, bias=False),
+                nn.SiLU(),
+                nn.Conv2d(width, d_model, 1, bias=False),
+            )
+            # Start from the original memory, after the transformer's Xavier initialization.
+            nn.init.zeros_(cast(nn.Conv2d, self.spatial_adapter[-1]).weight)
 
         # Register tokens used by GroupPose path.
         if num_registers > 0:
@@ -990,19 +1004,20 @@ class Transformer(nn.Module):
             )
         level_start_index = torch.cat((spatial_shapes.new_zeros((1,)), spatial_shapes.prod(1).cumsum(0)[:-1]))
 
-        # Flatten optional dual-projector features for keypoint-specific cross-attention.
-        # NOTE: cross-attention reuses ``spatial_shapes_hw`` derived from ``srcs`` above — this assumes
-        # ``cross_attn_srcs`` share the per-level (H, W) geometry of ``srcs`` (they differ only in channel
-        # features from the dual projector). If a future variant produces cross-attn features with a different
-        # level count or spatial geometry, the deformable sampling would mis-index; build a separate
-        # ``cross_attn_spatial_shapes_hw`` at that point.
+        # Keep the shared projection intact for proposal selection and the mask head.
+        if self.spatial_adapter is not None:
+            if cross_attn_srcs is not None:
+                raise ValueError("decoder_spatial_adapter cannot be combined with separate cross-attention features")
+            cross_attn_srcs = [src + self.spatial_adapter(src) for src in srcs]
+
+        # Flatten the optional decoder or keypoint cross-attention features.
+        # Deformable sampling reuses the level count and spatial shapes of srcs for these maps.
         cross_attn_memory = None
         if cross_attn_srcs is not None:
             ca_flatten = []
             for cross_src in cross_attn_srcs:
                 tensor = getattr(cross_src, "tensors", cross_src)
                 ca_flatten.append(tensor.flatten(2).transpose(1, 2))
-            # The dual-projector path uses the same MultiScaleProjector layout as memory above.
             cross_attn_memory = ca_flatten[0].contiguous() if len(ca_flatten) == 1 else torch.cat(ca_flatten, 1)
 
         cls_ts = None
@@ -1995,6 +2010,7 @@ def build_transformer(args: BuilderArgs) -> Transformer:
         inter_instance_kp_attn=getattr(args, "inter_instance_kp_attn", False),
         num_registers=getattr(args, "num_decoder_registers", 0),
         dual_projector_kp_only=getattr(args, "dual_projector_kp_only", False),
+        decoder_spatial_adapter=getattr(args, "decoder_spatial_adapter", False),
     )
 
 
