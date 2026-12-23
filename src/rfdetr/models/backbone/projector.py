@@ -210,7 +210,7 @@ class SharedFeatureFusion(nn.Module):
         """Start at the pretrained projection and scale only the new detail around one."""
         detail = self.detail(features[self.detail_index])
         gate = 0.5 + self.gate(features[self.semantic_index]).sigmoid()
-        return shared + self.output(detail * gate)
+        return cast(Tensor, shared + self.output(detail * gate))
 
 
 class MultiScaleProjector(nn.Module):
