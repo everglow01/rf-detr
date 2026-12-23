@@ -644,6 +644,7 @@ class ModelConfig(BaseConfig):
         projector_scale: Feature-pyramid levels fed to the decoder cross-attention (subset of
             ``["P3", "P4", "P5"]``). Must be provided by concrete subclass.
         decoder_spatial_adapter: Add a residual spatial adapter only to the decoder's cross-attention inputs.
+        shared_feature_fusion: Add stage-12 gated stage-6 detail to the shared P4 projection.
         hidden_dim: Width of the decoder hidden state. Must be provided by concrete subclass.
         patch_size: ViT patch size used by the backbone. Must be provided by concrete subclass.
         num_windows: Number of windowed-attention windows in the backbone. Must be provided by
@@ -741,6 +742,7 @@ class ModelConfig(BaseConfig):
     dual_projector: bool = False
     dual_projector_kp_only: bool = False
     decoder_spatial_adapter: bool = False
+    shared_feature_fusion: bool = False
     num_keypoints_per_class: list[int] = Field(default_factory=list)
     num_decoder_registers: int = 0
     mask_downsample_ratio: int = 4
@@ -756,6 +758,15 @@ class ModelConfig(BaseConfig):
             "without inspecting ``pretrain_weights``."
         ),
     )
+
+    @model_validator(mode="after")
+    def validate_shared_feature_fusion(self) -> "ModelConfig":
+        """Require both source stages and the shared destination for N3."""
+        if self.shared_feature_fusion and (
+            6 not in self.out_feature_indexes or 12 not in self.out_feature_indexes or "P4" not in self.projector_scale
+        ):
+            raise ValueError("shared_feature_fusion requires encoder stages 6 and 12 and projector scale P4")
+        return self
 
     @model_validator(mode="after")
     def validate_decoder_spatial_adapter(self) -> "ModelConfig":

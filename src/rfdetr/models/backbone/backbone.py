@@ -57,6 +57,7 @@ class Backbone(BackboneBase):
         num_windows: int = 4,
         positional_encoding_size: int = 0,
         dual_projector: bool = False,
+        shared_feature_fusion: bool = False,
     ) -> None:
         super().__init__()
         self.encoder = self._build_encoder(
@@ -87,7 +88,10 @@ class Backbone(BackboneBase):
 
         # DinoV2 and every registered encoder expose their per-level channels (see _build_encoder).
         encoder_channels = cast("list[int]", self.encoder._out_feature_channels)
+        if shared_feature_fusion and out_feature_indexes is None:
+            raise ValueError("shared_feature_fusion requires explicit encoder stages")
         self.projector = MultiScaleProjector(
+            fusion_stages=out_feature_indexes if shared_feature_fusion else None,
             in_channels=encoder_channels,
             out_channels=out_channels,
             scale_factors=scale_factors,

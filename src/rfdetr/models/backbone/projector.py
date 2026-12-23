@@ -188,6 +188,31 @@ class C2f(nn.Module):
         return cast(Tensor, self.cv2(torch.cat(y, 1)))
 
 
+class SharedFeatureFusion(nn.Module):
+    """Add a gated local residual from two same-resolution encoder stages to P4."""
+
+    def __init__(self, stages: Sequence[int], channels: Sequence[int], out_channels: int) -> None:
+        super().__init__()
+        self.detail_index = stages.index(6)
+        self.semantic_index = stages.index(12)
+        width = 32
+        self.detail = nn.Sequential(
+            nn.Conv2d(channels[self.detail_index], width, 1, bias=False),
+            nn.Conv2d(width, width, 3, padding=1, groups=width, bias=False),
+            nn.SiLU(),
+        )
+        self.gate = nn.Conv2d(channels[self.semantic_index], 1, 1, bias=False)
+        self.output = nn.Conv2d(width, out_channels, 1, bias=False)
+        nn.init.normal_(self.gate.weight, std=1e-3)
+        nn.init.zeros_(self.output.weight)
+
+    def forward(self, shared: Tensor, features: list[Tensor]) -> Tensor:
+        """Start at the pretrained projection and scale only the new detail around one."""
+        detail = self.detail(features[self.detail_index])
+        gate = 0.5 + self.gate(features[self.semantic_index]).sigmoid()
+        return shared + self.output(detail * gate)
+
+
 class MultiScaleProjector(nn.Module):
     """This module implements MultiScaleProjector in :paper:`lwdetr`.
 
@@ -204,6 +229,7 @@ class MultiScaleProjector(nn.Module):
         rms_norm: bool = False,
         survival_prob: float = 1.0,
         force_drop_last_n_features: int = 0,
+        fusion_stages: Sequence[int] | None = None,
     ) -> None:
         """
         Args:
@@ -211,6 +237,7 @@ class MultiScaleProjector(nn.Module):
             out_channels: Number of channels in the output feature maps.
             scale_factors: List of scaling factors to upsample or downsample
                 the input features for creating pyramid features.
+            fusion_stages: Encoder stage numbers in input order, or None to disable shared P4 fusion.
         """
         super().__init__()
 
@@ -284,6 +311,10 @@ class MultiScaleProjector(nn.Module):
 
         self.stages_sampling = nn.ModuleList(stages_sampling)
         self.stages = nn.ModuleList(stages)
+        self.shared_feature_fusion = None
+        if fusion_stages is not None:
+            self.fusion_level = scale_factors.index(1.0)  # P4 is the unscaled grid.
+            self.shared_feature_fusion = SharedFeatureFusion(fusion_stages, in_channels, out_channels)
 
     def forward(self, x: list[Tensor]) -> list[Tensor]:
         """
@@ -318,7 +349,10 @@ class MultiScaleProjector(nn.Module):
             for j, stage_sampling in enumerate(cast(nn.ModuleList, self.stages_sampling[i])):
                 feat_fuse_list.append(stage_sampling(x[j]))
             feat_fuse = torch.cat(feat_fuse_list, dim=1) if len(feat_fuse_list) > 1 else feat_fuse_list[0]
-            results.append(stage(feat_fuse))
+            feature = stage(feat_fuse)
+            if self.shared_feature_fusion is not None and i == self.fusion_level:
+                feature = self.shared_feature_fusion(feature, x)
+            results.append(feature)
         if self.use_extra_pool:
             results.append(F.max_pool2d(results[-1], kernel_size=1, stride=2, padding=0))
         return results

@@ -943,6 +943,7 @@ def build_model(args: "BuilderArgs") -> LWDETR | tuple[Any, None, None]:
         num_windows=args.num_windows,
         positional_encoding_size=args.positional_encoding_size,
         dual_projector=args.dual_projector,
+        shared_feature_fusion=getattr(args, "shared_feature_fusion", False),
     )
     if args.encoder_only:
         return backbone[0].encoder, None, None
